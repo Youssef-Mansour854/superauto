@@ -56,6 +56,8 @@ export interface ExitPolicy {
   timeStopMinutes: number;
 }
 
+export const EXIT_MODEL_VERSION = 'touch-v1';
+
 /** The rules that are actually deployed. Gold uses a 0.50 buffer above entry. */
 export const LIVE_EXIT_POLICY: ExitPolicy = {
   breakevenAtProgress: 0.5,

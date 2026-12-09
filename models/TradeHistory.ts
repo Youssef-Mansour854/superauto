@@ -2,11 +2,17 @@ import mongoose, { Schema, Document, Model } from 'mongoose';
 
 export interface ITradeHistory extends Document {
   tradeId?: string;
+  strategyVersion?: string;
+  strategyConfigHash?: string;
+  filterFlags?: string[];
+  entryFilterVersion?: string;
   symbol: string;
   action: 'BUY' | 'SELL';
   tradeType: 'SCALP' | 'SWING';
   entryPrice: number;
   exitPrice: number;
+  exitModel?: 'close' | 'touch';
+  exitModelVersion?: string;
   sl: number;
   tp: number;
   status: 'WIN' | 'LOSS' | 'BREAKEVEN';
@@ -44,11 +50,17 @@ export interface ITradeHistory extends Document {
 
 const TradeHistorySchema: Schema = new Schema<ITradeHistory>({
   tradeId: { type: String, index: true },
+  strategyVersion: { type: String, index: true },
+  strategyConfigHash: { type: String, index: true },
+  filterFlags: [{ type: String }],
+  entryFilterVersion: { type: String, index: true },
   symbol: { type: String, required: true, index: true },
   action: { type: String, enum: ['BUY', 'SELL'], required: true },
   tradeType: { type: String, enum: ['SCALP', 'SWING'], required: true, index: true },
   entryPrice: { type: Number, required: true },
   exitPrice: { type: Number, required: true },
+  exitModel: { type: String, enum: ['close', 'touch'], index: true },
+  exitModelVersion: { type: String, index: true },
   sl: { type: Number, required: true },
   tp: { type: Number, required: true },
   status: { type: String, enum: ['WIN', 'LOSS', 'BREAKEVEN'], required: true, index: true },

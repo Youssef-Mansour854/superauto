@@ -32,10 +32,38 @@ export interface IDetailedTradeLog extends Document {
    *             read as legacy, never silently rewritten.
    */
   exitModel?: 'close' | 'touch';
+  exitModelVersion?: string;
+  strategyVersion?: string;
+  strategyConfigHash?: string;
+  filterFlags?: string[];
+  entryFilterVersion?: string;
   /** True when the exit candle touched both the target and a stop (stop assumed first). */
   ambiguousSameCandle?: boolean;
   /** Stop level in force when the trade ended (original or raised by management). */
   stopAtExit?: number;
+  exitEvents?: Array<{
+    kind: string;
+    candleOpenTime: number;
+    candleCloseTime: number;
+    candleOpen?: number;
+    candleHigh: number;
+    candleLow: number;
+    candleClose: number;
+    price: number;
+    fromStop?: number;
+    toStop?: number;
+    activeFromCandle?: number;
+  }>;
+  exitCandle?: {
+    openTime: number;
+    closeTime: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  };
+  candlesEvaluated?: number;
+  entryCandlePartial?: boolean;
 
   // Position & Financials
   lotSize: number;
@@ -93,9 +121,39 @@ export interface IDetailedTradeLog extends Document {
     exitKind: string;
     exitPrice?: number;
     points?: number;
+    grossPnLUSD?: number;
+    tradingFeeUSD?: number;
     netPnLUSD?: number;
     minutesHeld?: number;
     resolved: boolean;
+    ambiguousSameCandle?: boolean;
+    exitCandleOpenTime?: number;
+    exitCandleCloseTime?: number;
+    candlesEvaluated?: number;
+    entryCandlePartial?: boolean;
+    stopAtExit?: number;
+    breakevenApplied?: boolean;
+    exitEvents?: Array<{
+      kind: string;
+      candleOpenTime: number;
+      candleCloseTime: number;
+      candleOpen?: number;
+      candleHigh: number;
+      candleLow: number;
+      candleClose: number;
+      price: number;
+      fromStop?: number;
+      toStop?: number;
+      activeFromCandle?: number;
+    }>;
+    exitCandle?: {
+      openTime: number;
+      closeTime: number;
+      open: number;
+      high: number;
+      low: number;
+      close: number;
+    };
   }>;
   postExit?: {
     tpHit: boolean;
@@ -142,8 +200,37 @@ const DetailedTradeLogSchema: Schema = new Schema<IDetailedTradeLog>({
   breakevenTriggerPrice: { type: Number, required: true },
   exitReason: { type: String, enum: ['TAKE_PROFIT', 'SOFT_STOP', 'HARD_STOP', 'BREAKEVEN', 'FRIDAY_CLOSE', 'TIMEOUT'] },
   exitModel: { type: String, enum: ['close', 'touch'], index: true },
+  exitModelVersion: { type: String, index: true },
+  strategyVersion: { type: String, index: true },
+  strategyConfigHash: { type: String, index: true },
+  filterFlags: [{ type: String }],
+  entryFilterVersion: { type: String, index: true },
   ambiguousSameCandle: { type: Boolean },
   stopAtExit: { type: Number },
+  exitEvents: [{
+    _id: false,
+    kind: { type: String, required: true },
+    candleOpenTime: { type: Number, required: true },
+    candleCloseTime: { type: Number, required: true },
+    candleOpen: { type: Number },
+    candleHigh: { type: Number, required: true },
+    candleLow: { type: Number, required: true },
+    candleClose: { type: Number, required: true },
+    price: { type: Number, required: true },
+    fromStop: { type: Number },
+    toStop: { type: Number },
+    activeFromCandle: { type: Number }
+  }],
+  exitCandle: {
+    openTime: { type: Number },
+    closeTime: { type: Number },
+    open: { type: Number },
+    high: { type: Number },
+    low: { type: Number },
+    close: { type: Number }
+  },
+  candlesEvaluated: { type: Number },
+  entryCandlePartial: { type: Boolean },
 
   // Position & Financials
   lotSize: { type: Number, required: true },
@@ -202,9 +289,40 @@ const DetailedTradeLogSchema: Schema = new Schema<IDetailedTradeLog>({
     exitKind: { type: String, required: true },
     exitPrice: { type: Number },
     points: { type: Number },
+    grossPnLUSD: { type: Number },
+    tradingFeeUSD: { type: Number },
     netPnLUSD: { type: Number },
     minutesHeld: { type: Number },
-    resolved: { type: Boolean, required: true }
+    resolved: { type: Boolean, required: true },
+    ambiguousSameCandle: { type: Boolean },
+    exitCandleOpenTime: { type: Number },
+    exitCandleCloseTime: { type: Number },
+    candlesEvaluated: { type: Number },
+    entryCandlePartial: { type: Boolean },
+    stopAtExit: { type: Number },
+    breakevenApplied: { type: Boolean },
+    exitEvents: [{
+      _id: false,
+      kind: { type: String, required: true },
+      candleOpenTime: { type: Number, required: true },
+      candleCloseTime: { type: Number, required: true },
+      candleOpen: { type: Number },
+      candleHigh: { type: Number, required: true },
+      candleLow: { type: Number, required: true },
+      candleClose: { type: Number, required: true },
+      price: { type: Number, required: true },
+      fromStop: { type: Number },
+      toStop: { type: Number },
+      activeFromCandle: { type: Number }
+    }],
+    exitCandle: {
+      openTime: { type: Number },
+      closeTime: { type: Number },
+      open: { type: Number },
+      high: { type: Number },
+      low: { type: Number },
+      close: { type: Number }
+    }
   }],
   postExit: {
     tpHit: { type: Boolean },

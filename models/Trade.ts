@@ -9,6 +9,12 @@ export interface ITrade extends Document {
   tp: number;
   /** Original 1.5×ATR stop at entry. `sl` is mutated by breakeven/profit locks. */
   initialSl?: number;
+  exitModel?: 'close' | 'touch';
+  exitModelVersion?: string;
+  strategyVersion?: string;
+  strategyConfigHash?: string;
+  filterFlags?: string[];
+  entryFilterVersion?: string;
   rsi?: number;
   ema20?: number;
   ema100?: number;
@@ -47,6 +53,12 @@ const TradeSchema: Schema = new Schema<ITrade>({
   sl: { type: Number, required: true },
   tp: { type: Number, required: true },
   initialSl: { type: Number },
+  exitModel: { type: String, enum: ['close', 'touch'], index: true },
+  exitModelVersion: { type: String, index: true },
+  strategyVersion: { type: String, index: true },
+  strategyConfigHash: { type: String, index: true },
+  filterFlags: [{ type: String }],
+  entryFilterVersion: { type: String, index: true },
   rsi: { type: Number },
   ema20: { type: Number },
   ema100: { type: Number },
