@@ -13,6 +13,19 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["lib/shadow/**/*.ts", "scripts/shadow_cli.ts"],
+  "include": [
+    "config/accountConfig.ts",
+    "lib/exitVariantConfig.ts",
+    "lib/exitEngine.ts",
+    "lib/shadow/**/*.ts",
+    "lib/shadowSimulation.ts",
+    "lib/entryFilters.ts",
+    "lib/strategyVersion.ts",
+    "models/StrategyVersion.ts",
+    "models/BlockedSignal.ts",
+    "scripts/shadow_cli.ts",
+    "tests/shadowSimulation.test.ts",
+    "tests/entryFilters.test.ts"
+  ],
   "exclude": ["node_modules", ".shadow-build"]
 }
