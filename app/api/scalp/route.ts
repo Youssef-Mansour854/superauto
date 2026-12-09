@@ -4,14 +4,18 @@ import { connectToDatabase } from '@/lib/mongodb';
 import Trade from '@/models/Trade';
 import TradeHistory from '@/models/TradeHistory';
 import DetailedTradeLog from '@/models/DetailedTradeLog';
+import BlockedSignal from '@/models/BlockedSignal';
 import type { Candle } from '@/lib/binance';
 import { fetchTwelveData5mKlines } from '@/lib/twelvedata';
 import { calculateScalpIndicators, formatPrice } from '@/lib/indicators';
 import { validateTradeConfluenceWithGroq } from '@/lib/groq';
 import { sendTelegramNotification } from '@/lib/telegram';
 import { diagnoseTradeOutcome } from '@/lib/tradeDiagnosis';
-import { evaluateShadow, type ShadowTradeInput } from '@/lib/shadowSimulation';
-import { runExitEngine, type ExitKind } from '@/lib/exitEngine';
+import { evaluateShadow, SHADOW_ENGINE_VERSION, type ShadowTradeInput } from '@/lib/shadowSimulation';
+import { EXIT_MODEL_VERSION, runExitEngine, type ExitKind } from '@/lib/exitEngine';
+import { EXIT_VARIANT } from '@/lib/exitVariantConfig';
+import { createEntryVersionMetadata, evaluateEntryFilters, getEntryFilterModes, normalizeFilterFlags } from '@/lib/entryFilters';
+import { createStrategyConfigSnapshot, registerStrategyVersion } from '@/lib/strategyVersion';
 import {
   calculatePositionSize,
   calculateDetailedPnL,
@@ -223,6 +227,31 @@ async function refreshShadowEvaluations(symbol: string, candles: Candle[]): Prom
         }
       );
     }
+
+    const blockedSignals = await BlockedSignal.find({
+      symbol,
+      entryTimestamp: { $gte: since },
+      shadowFinalized: { $ne: true }
+    })
+      .limit(40)
+      .lean();
+
+    for (const blocked of blockedSignals) {
+      const input = shadowInputFromTrade(blocked);
+      const shadow = evaluateShadow(input, candles, new Date(candles[candles.length - 1].closeTime));
+      if (!shadow.dataCoversEntry) continue;
+      await BlockedSignal.updateOne(
+        { _id: blocked._id },
+        {
+          $set: {
+            shadowVariants: shadow.variants,
+            shadowEngineVersion: SHADOW_ENGINE_VERSION,
+            shadowFinalized: shadow.finalized,
+            shadowEvaluatedAt: shadow.evaluatedAt
+          }
+        }
+      );
+    }
   } catch (shadowErr: any) {
     console.warn('Shadow refresh error:', shadowErr?.message || shadowErr);
   } finally {
@@ -319,11 +348,36 @@ async function runScalperEngine() {
   let dbConnected = false;
   let accountState: any = null;
   let currentLiveBal = getLiveAccountBalance();
+  let entryFilterModes: ReturnType<typeof getEntryFilterModes> | null = null;
+  let strategyVersionStamp: Awaited<ReturnType<typeof registerStrategyVersion>> | null = null;
+  let entryFilterConfigError: string | null = null;
+
+  try {
+    entryFilterModes = getEntryFilterModes();
+  } catch (filterConfigError: any) {
+    entryFilterConfigError = filterConfigError?.message || String(filterConfigError);
+    logs.push(`Entry filter configuration error: ${entryFilterConfigError}`);
+  }
 
   try {
     const db = await connectToDatabase();
     if (db) {
       dbConnected = true;
+      if (entryFilterModes) {
+        try {
+          const strategyConfig = createStrategyConfigSnapshot(
+            entryFilterModes,
+            EXIT_VARIANT,
+            EXIT_MODEL_VERSION
+          );
+          strategyVersionStamp = await registerStrategyVersion(
+            strategyConfig,
+            'XAU/USD scalp entry filters with shared touch exit model.'
+          );
+        } catch (versionError: any) {
+          logs.push(`Strategy version registration error: ${versionError?.message || versionError}`);
+        }
+      }
       try {
         await mongoose.connection.db?.collection('system_heartbeat').updateOne(
           { _id: 'scalp_cron' as any },
@@ -417,6 +471,24 @@ async function runScalperEngine() {
               },
               evalCandles
             );
+            const exitCandle = exitState.exitCandleOpenTime === null
+              ? undefined
+              : evalCandles.find(c => c.openTime === exitState.exitCandleOpenTime
+                && c.closeTime === exitState.exitCandleCloseTime);
+            const exitEvents = exitState.events.map(event => {
+              const candle = evalCandles.find(c => c.openTime === event.candleOpenTime
+                && c.closeTime === event.candleCloseTime);
+              if (!candle) {
+                throw new Error(`Exit event ${event.kind} has no matching source candle`);
+              }
+              return {
+                ...event,
+                candleOpen: candle.open,
+                candleHigh: candle.high,
+                candleLow: candle.low,
+                candleClose: candle.close
+              };
+            });
 
             const highestHighSinceEntry = exitState.highestHighDuringTrade;
             const lowestLowSinceEntry = exitState.lowestLowDuringTrade;
@@ -454,6 +526,10 @@ async function runScalperEngine() {
               // Move trade to TradeHistory archive collection for ML/AI retention
               await TradeHistory.create({
                 tradeId: trade._id.toString(),
+                strategyVersion: trade.strategyVersion,
+                strategyConfigHash: trade.strategyConfigHash,
+                filterFlags: trade.filterFlags,
+                entryFilterVersion: trade.entryFilterVersion,
                 symbol: trade.symbol,
                 action: trade.action,
                 tradeType: trade.tradeType,
@@ -462,6 +538,8 @@ async function runScalperEngine() {
                 sl: exitState.stopAtExit,
                 tp: trade.tp,
                 status: newStatus,
+                exitModel: 'touch',
+                exitModelVersion: EXIT_MODEL_VERSION,
                 suggestedLotSize: lotSize,
                 triggerReason: trade.triggerReason,
                 groqScore: trade.groqScore,
@@ -530,8 +608,13 @@ async function runScalperEngine() {
                       durationMinutes: durationMins,
                       exitReason: exitReasonVal,
                       exitModel: 'touch',
+                      exitModelVersion: EXIT_MODEL_VERSION,
                       ambiguousSameCandle: exitState.ambiguousSameCandle,
                       stopAtExit: exitState.stopAtExit,
+                      exitEvents,
+                      exitCandle,
+                      candlesEvaluated: exitState.candlesEvaluated,
+                      entryCandlePartial: exitState.entryCandlePartial,
                       outcomeReasonArabic: diagnosis.outcomeReasonArabic,
                       postTradeLesson: diagnosis.postTradeLesson,
                       maxDrawdownPoints: diagnosis.maxDrawdownPoints,
@@ -744,6 +827,10 @@ async function runScalperEngine() {
   let entryRiskBlockReason: string | null = null;
   if (!dbConnected) {
     entryRiskBlockReason = 'Database unavailable; refusing to create untracked signals.';
+  } else if (entryFilterConfigError) {
+    entryRiskBlockReason = `Invalid entry filter configuration; refusing new signals: ${entryFilterConfigError}`;
+  } else if (!strategyVersionStamp) {
+    entryRiskBlockReason = 'Strategy version could not be registered; refusing unversioned signals.';
   } else {
     try {
       entryRiskBlockReason = await getRiskCircuitBreakerReason();
@@ -982,7 +1069,117 @@ async function runScalperEngine() {
         return { symbol, signalTriggered: false, skipped: true, reason: msg };
       }
 
+      const entryTimestamp = new Date();
+      const sessionName = getSessionName(entryTimestamp);
       const groqAnalysis = `إشارة ${signalType} على الذهب بناءً على شمعة 5 دقائق مكتملة.`;
+      const trendAlignment: 'ALIGNED_WITH_MACRO' | 'COUNTER_TREND' = currentEma200
+        ? (signalType === 'BUY'
+          ? (currentClose > currentEma200 ? 'ALIGNED_WITH_MACRO' : 'COUNTER_TREND')
+          : (currentClose < currentEma200 ? 'ALIGNED_WITH_MACRO' : 'COUNTER_TREND'))
+        : 'ALIGNED_WITH_MACRO';
+      const filterDecision = evaluateEntryFilters({
+        trendAlignment,
+        triggerReason: triggerReason || 'CROSSOVER',
+        sessionName,
+        entryTimestamp
+      }, entryFilterModes!);
+      const filterFlags = normalizeFilterFlags(filterDecision.filterFlags);
+      const entryMetadata = createEntryVersionMetadata(
+        strategyVersionStamp!.strategyVersion,
+        strategyVersionStamp!.strategyConfigHash,
+        filterFlags,
+        strategyVersionStamp!.strategyVersion
+      );
+
+      if (filterDecision.shouldBlock) {
+        const blockedTradeId = new mongoose.Types.ObjectId().toString();
+        const blockedInput: ShadowTradeInput = {
+          action: signalType,
+          symbol,
+          entryPrice: currentClose,
+          initialSl: sl,
+          tpPrice: tp,
+          atr: currentAtr,
+          lotSize: posSize.lotSize,
+          entryTimestamp: entryTimestamp.getTime(),
+          hardStopMultiplier: hardStopMultiplierFor(symbol)
+        };
+        const blockedRecord = await BlockedSignal.findOneAndUpdate(
+          {
+            symbol,
+            sourceCandleCloseTime,
+            strategyConfigHash: entryMetadata.strategyConfigHash
+          },
+          {
+            $setOnInsert: {
+              tradeId: blockedTradeId,
+              status: 'BLOCKED',
+              symbol,
+              action: signalType,
+              tradeType: 'SCALP',
+              entryPrice: currentClose,
+              slPrice: sl,
+              tpPrice: tp,
+              initialSl: sl,
+              suggestedLotSize: posSize.lotSize,
+              riskUSD: posSize.actualRiskUSD,
+              riskPercent: posSize.actualRiskPercent,
+              accountBalanceAtEntry: currentLiveBal,
+              potentialProfitUSD: Number((Math.abs(tp - currentClose) * spec.contractSize * posSize.lotSize).toFixed(2)),
+              groqScore: groqValidation.score,
+              groqReason: groqValidation.reason,
+              groqAnalysis,
+              rsi: currentRsi,
+              ema20: currentEma20,
+              ema100: currentEma100,
+              ema200: currentEma200,
+              atr: currentAtr,
+              triggerReason: triggerReason || 'CROSSOVER',
+              sessionName,
+              trendAlignment,
+              entryTimestamp,
+              sourceCandleCloseTime,
+              feedSource: fetchRes.feedSource,
+              exitModel: 'touch',
+              exitModelVersion: EXIT_MODEL_VERSION,
+              ...entryMetadata,
+              blockedBy: filterDecision.blockedBy,
+              shadowVariants: [],
+              shadowEngineVersion: SHADOW_ENGINE_VERSION,
+              shadowFinalized: false
+            }
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        );
+        if (!blockedRecord) {
+          throw new Error(`Could not persist blocked signal for ${symbol} at ${sourceCandleCloseTime.toISOString()}.`);
+        }
+        const blockedShadow = evaluateShadow(
+          blockedInput,
+          candles,
+          new Date(latestClosedCandle.closeTime)
+        );
+        if (blockedShadow.dataCoversEntry) {
+          await BlockedSignal.updateOne(
+            { _id: blockedRecord._id },
+            {
+              $set: {
+                shadowVariants: blockedShadow.variants,
+                shadowEngineVersion: SHADOW_ENGINE_VERSION,
+                shadowFinalized: blockedShadow.finalized,
+                shadowEvaluatedAt: blockedShadow.evaluatedAt
+              }
+            }
+          );
+        }
+        logs.push(`[${symbol}] Entry blocked by ${filterDecision.blockedBy.join(', ')}; recorded outside trade accounting.`);
+        return {
+          symbol,
+          signalTriggered: false,
+          skipped: true,
+          reason: `Entry filters blocked signal: ${filterDecision.blockedBy.join(', ')}.`
+        };
+      }
 
       // 50% Breakeven Target level and 80% Major Profit Lock level for trader guidance
       const beTargetPrice = signalType === 'BUY'
@@ -1003,6 +1200,9 @@ async function runScalperEngine() {
         persistedTrade = new Trade({
           ...signalDetails,
           tradeType: 'SCALP',
+          ...entryMetadata,
+          exitModel: 'touch',
+          exitModelVersion: EXIT_MODEL_VERSION,
           // The original 1.5×ATR stop. `sl` is mutated later by breakeven and
           // profit locks, so this field is what keeps the risk unit intact.
           initialSl: sl,
@@ -1013,27 +1213,25 @@ async function runScalperEngine() {
           potentialProfitUSD: Number((Math.abs(tp - currentClose) * spec.contractSize * posSize.lotSize).toFixed(2)),
           groqAnalysis,
           status: 'ALERT_SENT',
-          timestamp: new Date()
+          timestamp: entryTimestamp
         });
         await persistedTrade.save();
 
         // 📝 Save complete forensic details into the dedicated DetailedTradeLog collection
         try {
           const rrRatio = Number((Math.abs(tp - currentClose) / Math.abs(currentClose - sl)).toFixed(2));
-          const trendAlign: 'ALIGNED_WITH_MACRO' | 'COUNTER_TREND' = currentEma200
-            ? (signalType === 'BUY' ? (currentClose > currentEma200 ? 'ALIGNED_WITH_MACRO' : 'COUNTER_TREND') : (currentClose < currentEma200 ? 'ALIGNED_WITH_MACRO' : 'COUNTER_TREND'))
-            : 'ALIGNED_WITH_MACRO';
-
           await DetailedTradeLog.create({
             tradeId: persistedTrade._id.toString(),
             symbol,
             action: signalType,
             tradeType: 'SCALP',
             status: 'ALERT_SENT',
-            entryTimestamp: new Date(),
-            entryCairoTime: formatCairoTime(new Date()),
+            entryTimestamp,
+            entryCairoTime: formatCairoTime(entryTimestamp),
             sourceCandleCloseTime,
             sourceCandleCloseCairo: formatCairoTime(sourceCandleCloseTime),
+            ...entryMetadata,
+            exitModelVersion: EXIT_MODEL_VERSION,
             entryPrice: currentClose,
             slPrice: sl,
             tpPrice: tp,
@@ -1059,8 +1257,8 @@ async function runScalperEngine() {
             ema100: currentEma100,
             ema200: currentEma200,
             atr: currentAtr,
-            sessionName: getSessionName(new Date()),
-            trendAlignment: trendAlign,
+            sessionName,
+            trendAlignment,
             groqScore: groqValidation.score,
             groqApproved: groqValidation.approved,
             groqReason: groqValidation.reason,
@@ -1111,7 +1309,8 @@ async function runScalperEngine() {
         `- صلاحية الإشارة حتى: ${formatCairoTime(sourceSignalExpiresAt)}؛ تجاهلها لو تأخرت\n` +
         `- مصدر السعر: ${fetchRes.feedSource}\n` +
         `- مؤشر ATR (14): ${formatPrice(signalDetails.atr)} نقطة\n` +
-        `- مؤشر RSI (14): ${formatPrice(signalDetails.rsi)} | EMA20: ${formatPrice(signalDetails.ema20)} | EMA100: ${formatPrice(signalDetails.ema100)}${macroInfo}${riskWarnText}`;
+        `- مؤشر RSI (14): ${formatPrice(signalDetails.rsi)} | EMA20: ${formatPrice(signalDetails.ema20)} | EMA100: ${formatPrice(signalDetails.ema100)}${macroInfo}${riskWarnText}\n` +
+        `Strategy version: ${entryMetadata.strategyVersion}`;
 
       if (Date.now() - latestClosedCandle.closeTime > MAX_ENTRY_SIGNAL_AGE_MS) {
         persistedTrade.status = 'ARCHIVED';
