@@ -3,6 +3,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 
 const ROOT = path.join(__dirname, '..');
+const CURRENT_STRATEGY_VERSION = 'filters-2';
 
 function resolveVersionLabel(record) {
   const exitModel = record.exitModel === 'touch' ? 'touch' : 'close';
@@ -194,12 +195,14 @@ function renderReport(trades, blockedSignals) {
   }
 
   const baseline = summarize(byVersion.get('baseline-touch') || []);
-  const filtersTrades = touchTrades.filter(row => row.strategyVersion === 'filters-1');
-  const filters1 = summarize(filtersTrades.map(actualSample).filter(Boolean));
+  const filters1Trades = touchTrades.filter(row => row.strategyVersion === 'filters-1');
+  const filters2Trades = touchTrades.filter(row => row.strategyVersion === CURRENT_STRATEGY_VERSION);
+  const filters1 = summarize(filters1Trades.map(actualSample).filter(Boolean));
+  const filters2 = summarize(filters2Trades.map(actualSample).filter(Boolean));
   const resolvedBlocked = blockedSignals
-    .filter(row => row.exitModel === 'touch' && row.strategyVersion === 'filters-1')
+    .filter(row => row.exitModel === 'touch' && row.strategyVersion === CURRENT_STRATEGY_VERSION)
     .map(row => ({ record: row, sample: blockedSample(row) }));
-  const filtersDates = filtersTrades
+  const filtersDates = filters2Trades
     .map(row => new Date(row.entryTimestamp || row.closedAt))
     .filter(date => Number.isFinite(date.getTime()));
   const periodStart = filtersDates.length ? Math.min(...filtersDates.map(date => date.getTime())) : -Infinity;
@@ -208,7 +211,7 @@ function renderReport(trades, blockedSignals) {
     .filter(item => new Date(item.record.entryTimestamp).getTime() >= periodStart
       && new Date(item.record.entryTimestamp).getTime() <= periodEnd);
   const baselineReplay = replayOnePositionAtATime([
-    ...filtersTrades.map(actualSample).filter(Boolean).map(sample => ({ ...sample, kind: 'kept' })),
+    ...filters2Trades.map(actualSample).filter(Boolean).map(sample => ({ ...sample, kind: 'kept' })),
     ...samePeriodBlocked
       .map(item => item.sample)
       .filter(Boolean)
@@ -229,36 +232,37 @@ function renderReport(trades, blockedSignals) {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([label, rows]) => formatSummary(label, summarize(rows))),
     '',
-    '## Section A — baseline-touch vs filters-1',
+    '## Section A — baseline-touch vs filters-1 vs filters-2',
     '',
     tableHeader(),
     formatSummary('baseline-touch', baseline),
     formatSummary('filters-1', filters1),
+    formatSummary('filters-2', filters2),
     '',
-    '## Section B — approximate same-period baseline reconstruction vs actual filters-1',
+    '## Section B — approximate same-period baseline reconstruction vs actual filters-2',
     '',
-    'Approximate baseline reconstruction merges filters-1 kept trades and resolved blocked-signal `CURRENT` outcomes chronologically. Each included signal occupies one position until its actual or simulated exit; later entries during that holding window are excluded. Hypothetical cooldown and daily-loss-limit effects are not modeled.',
+    'Approximate baseline reconstruction merges filters-2 kept trades and resolved blocked-signal `CURRENT` outcomes chronologically. Each included signal occupies one position until its actual or simulated exit; later entries during that holding window are excluded. Hypothetical cooldown and daily-loss-limit effects are not modeled.',
     '',
     tableHeader(),
     formatSummary('kept + blocked baseline', counterfactualBaseline),
-    formatSummary('actual filters-1 kept', filters1),
+    formatSummary('actual filters-2 kept', filters2),
     `\nSignals removed by the one-position overlap rule: ${baselineReplay.overlapRemoved.length} (${baselineReplay.overlapRemoved.filter(signal => signal.kind === 'blocked').length} blocked, ${baselineReplay.overlapRemoved.filter(signal => signal.kind === 'kept').length} kept); un-replayable due to missing/invalid entry or exit times: ${baselineReplay.unreplayable}.`,
     `Resolved blocked simulations in period: ${samePeriodBlocked.filter(item => item.sample).length}; pending/unresolved: ${pendingBlocked}.`,
     '',
     '## Section C — per-filter outcomes',
     '',
-    'Enforced cohorts use `blockedBy`; shadow-mode cohorts show real touch trades carrying that filter flag (these trades were not blocked). A signal matching multiple enforced filters is counted in each matching filter cohort.',
+    'Enforced cohorts use `blockedBy`; shadow-mode cohorts show real touch trades carrying that filter flag (these trades were not blocked). A signal matching multiple enforced filters is counted in each matching filter cohort. Section C includes filters-2 signals only.',
     '',
     tableHeader()
   ];
 
-  for (const filter of ['COUNTER_TREND', 'LONDON_NY_CROSSOVER', 'FRIDAY']) {
+  for (const filter of ['COUNTER_TREND', 'LONDON_NY_CROSSOVER', 'CROSSOVER_ANY_SESSION', 'FRIDAY']) {
     const filterBlockedItems = samePeriodBlocked
       .filter(item => item.record.blockedBy?.includes(filter));
     const blockedRows = filterBlockedItems
       .filter(item => item.sample)
       .map(item => item.sample);
-    const shadowKeptRows = filtersTrades
+    const shadowKeptRows = filters2Trades
       .filter(row => row.filterFlags?.includes(filter))
       .map(actualSample)
       .filter(Boolean);
@@ -336,6 +340,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  CURRENT_STRATEGY_VERSION,
   actualSample,
   blockedSample,
   normalizedNet,

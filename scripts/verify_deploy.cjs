@@ -7,8 +7,10 @@ const ROOT = path.join(__dirname, '..');
 const EXPECTED_MODES = {
   COUNTER_TREND: 'enforce',
   LONDON_NY_CROSSOVER: 'enforce',
+  CROSSOVER_ANY_SESSION: 'enforce',
   FRIDAY: 'shadow'
 };
+const CURRENT_STRATEGY_VERSION = 'filters-2';
 const EXIT_MODEL_VERSION = 'touch-v1';
 let failures = 0;
 
@@ -51,6 +53,7 @@ function buildConfig() {
     filterModes: {
       COUNTER_TREND: readMode('COUNTER_TREND', 'enforce'),
       LONDON_NY_CROSSOVER: readMode('LONDON_NY_CROSSOVER', 'enforce'),
+      CROSSOVER_ANY_SESSION: readMode('CROSSOVER_ANY_SESSION', 'enforce'),
       FRIDAY: readMode('FRIDAY', 'shadow')
     },
     exitVariant: process.env.EXIT_VARIANT || 'CURRENT',
@@ -85,7 +88,8 @@ function isMonToThuInCairo(value) {
 }
 
 function hasExpectedVersionLine(text) {
-  return typeof text === 'string' && /Strategy version: filters-1\s*$/.test(text);
+  return typeof text === 'string'
+    && text.trimEnd().split(/\r?\n/).pop() === `Strategy version: ${CURRENT_STRATEGY_VERSION}`;
 }
 
 async function findAll(collection, filter, projection) {
@@ -143,7 +147,7 @@ async function verify() {
     );
     printCheck(
       'one registered version for current config hash',
-      versions.length === 1 && Boolean(startedAt) && version.version === 'filters-1' && snapshotIsExpected,
+      versions.length === 1 && Boolean(startedAt) && version.version === CURRENT_STRATEGY_VERSION && snapshotIsExpected,
       `matchingRows=${versions.length}; startedAt=${startedAt ? startedAt.toISOString() : 'missing'}`
     );
     if (!version || !startedAt) return;
@@ -170,10 +174,10 @@ async function verify() {
 
     const newTradeDocs = [...trades, ...history, ...detailedLogs];
     const missingVersion = newTradeDocs.filter(record =>
-      record.strategyVersion !== 'filters-1' || record.strategyConfigHash !== configHash
+      record.strategyVersion !== CURRENT_STRATEGY_VERSION || record.strategyConfigHash !== configHash
     );
     printCheck(
-      'post-start trades carry filters-1 version and config hash',
+      'post-start trades carry filters-2 version and config hash',
       missingVersion.length === 0,
       `checked=${newTradeDocs.length}; missingOrMismatched=${missingVersion.length}`
     );
@@ -208,12 +212,12 @@ async function verify() {
     );
 
     const acceptedWeekdaySignals = trades.filter(record =>
-      record.strategyVersion === 'filters-1'
+      record.strategyVersion === CURRENT_STRATEGY_VERSION
       && validDate(record.timestamp) >= startedAt
       && isMonToThuInCairo(record.timestamp)
     );
     const blockedWeekdaySignals = blockedSignals.filter(record =>
-      record.strategyVersion === 'filters-1'
+      record.strategyVersion === CURRENT_STRATEGY_VERSION
       && isMonToThuInCairo(record.entryTimestamp)
     );
     const signalCount = acceptedWeekdaySignals.length + blockedWeekdaySignals.length;
@@ -243,12 +247,12 @@ async function verify() {
       })
     ]);
     const rewrittenOld = [...oldTrades, ...oldHistory, ...oldLogs].filter(record =>
-      record.strategyVersion === 'filters-1' || record.strategyConfigHash === configHash
+      record.strategyVersion === CURRENT_STRATEGY_VERSION || record.strategyConfigHash === configHash
     );
     printCheck(
       'pre-start trades were not stamped by this deployment',
       rewrittenOld.length === 0,
-      `checked=${oldTrades.length + oldHistory.length + oldLogs.length}; filters-1 stamps=${rewrittenOld.length}`
+      `checked=${oldTrades.length + oldHistory.length + oldLogs.length}; filters-2 stamps=${rewrittenOld.length}`
     );
 
     const [accountStates, closedHistory] = await Promise.all([
@@ -295,5 +299,6 @@ module.exports = {
   buildConfig,
   candleKey,
   hasExpectedVersionLine,
-  isMonToThuInCairo
+  isMonToThuInCairo,
+  CURRENT_STRATEGY_VERSION
 };

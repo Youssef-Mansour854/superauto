@@ -25,7 +25,8 @@
     "models/BlockedSignal.ts",
     "scripts/shadow_cli.ts",
     "tests/shadowSimulation.test.ts",
-    "tests/entryFilters.test.ts"
+    "tests/entryFilters.test.ts",
+    "tests/strategyVersion.test.ts"
   ],
   "exclude": ["node_modules", ".shadow-build"]
 }

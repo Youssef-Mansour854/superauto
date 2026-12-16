@@ -5,10 +5,12 @@ const path = require('node:path');
 const routePath = path.join(__dirname, '..', 'app', 'api', 'scalp', 'route.ts');
 const source = fs.readFileSync(routePath, 'utf8');
 const assetLoopAt = source.indexOf('const assetPromises = activeWatchlist.map');
+const filterEvaluationAt = source.indexOf('const filterDecision = evaluateEntryFilters(');
 const filterDecisionAt = source.indexOf('if (filterDecision.shouldBlock)');
 const tradePersistenceAt = source.indexOf('persistedTrade = new Trade');
 
 assert.notEqual(filterDecisionAt, -1, 'filter persistence branch must exist');
+assert.notEqual(filterEvaluationAt, -1, 'shared filter evaluator must run');
 assert.notEqual(tradePersistenceAt, -1, 'accepted trade persistence branch must exist');
 assert.notEqual(assetLoopAt, -1, 'asset entry loop must exist');
 
@@ -32,9 +34,9 @@ for (let guardNumber = 0; guardNumber < guardMarkers.length; guardNumber += 1) {
   const marker = guardMarkers[guardNumber];
   const index = guardIndices[guardNumber];
   assert.notEqual(index, -1, `expected deployed-baseline guard: ${marker}`);
-  assert.ok(index < filterDecisionAt, `filter persistence branch must follow ${marker}`);
+  assert.ok(index < filterEvaluationAt, `shared filter evaluation must follow ${marker}`);
   const nextGuardAt = guardIndices[guardNumber + 1] === undefined
-    ? filterDecisionAt
+    ? filterEvaluationAt
     : guardIndices[guardNumber + 1];
   assert.ok(
     source.slice(index, nextGuardAt).includes('return {'),
@@ -42,7 +44,11 @@ for (let guardNumber = 0; guardNumber < guardMarkers.length; guardNumber += 1) {
   );
 }
 
+assert.ok(filterEvaluationAt < filterDecisionAt, 'filter evaluation must precede its blocked branch');
 assert.ok(filterDecisionAt < tradePersistenceAt, 'filter branch must precede normal trade persistence');
+assert.match(source, /entryFilterModes = getEntryFilterModes\(\)/);
+assert.match(source, /evaluateEntryFilters\(\{[\s\S]*?\}, entryFilterModes!\)/);
+assert.match(source, /createEntryVersionMetadata\(\s*strategyVersionStamp!\.strategyVersion,\s*strategyVersionStamp!\.strategyConfigHash/);
 assert.match(source, /BlockedSignal\.findOneAndUpdate\(\s*\{\s*symbol,\s*sourceCandleCloseTime,\s*strategyConfigHash: entryMetadata\.strategyConfigHash/);
 assert.match(source, /if \(filterDecision\.shouldBlock\)[\s\S]*?BlockedSignal\.findOneAndUpdate/);
 assert.match(source, /persistedTrade = new Trade\(\{[\s\S]*?\.\.\.entryMetadata/);

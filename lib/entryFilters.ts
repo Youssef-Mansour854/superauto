@@ -1,6 +1,7 @@
 export const ENTRY_FILTER_NAMES = [
   'COUNTER_TREND',
   'LONDON_NY_CROSSOVER',
+  'CROSSOVER_ANY_SESSION',
   'FRIDAY'
 ] as const;
 
@@ -10,12 +11,14 @@ export type EntryFilterMode = 'off' | 'shadow' | 'enforce';
 export interface EntryFilterModes {
   COUNTER_TREND: EntryFilterMode;
   LONDON_NY_CROSSOVER: EntryFilterMode;
+  CROSSOVER_ANY_SESSION: EntryFilterMode;
   FRIDAY: EntryFilterMode;
 }
 
 export interface EntryFilterEnvironment {
   FILTER_COUNTER_TREND_MODE?: string;
   FILTER_LONDON_NY_CROSSOVER_MODE?: string;
+  FILTER_CROSSOVER_ANY_SESSION_MODE?: string;
   FILTER_FRIDAY_MODE?: string;
 }
 
@@ -42,6 +45,7 @@ export interface EntryVersionMetadata {
 const DEFAULT_MODES: EntryFilterModes = {
   COUNTER_TREND: 'enforce',
   LONDON_NY_CROSSOVER: 'enforce',
+  CROSSOVER_ANY_SESSION: 'enforce',
   FRIDAY: 'shadow'
 };
 
@@ -56,11 +60,13 @@ export function getEntryFilterModes(env?: EntryFilterEnvironment): EntryFilterMo
   const source = env || {
     FILTER_COUNTER_TREND_MODE: process.env.FILTER_COUNTER_TREND_MODE,
     FILTER_LONDON_NY_CROSSOVER_MODE: process.env.FILTER_LONDON_NY_CROSSOVER_MODE,
+    FILTER_CROSSOVER_ANY_SESSION_MODE: process.env.FILTER_CROSSOVER_ANY_SESSION_MODE,
     FILTER_FRIDAY_MODE: process.env.FILTER_FRIDAY_MODE
   };
   return {
     COUNTER_TREND: readMode(source.FILTER_COUNTER_TREND_MODE, DEFAULT_MODES.COUNTER_TREND, 'COUNTER_TREND'),
     LONDON_NY_CROSSOVER: readMode(source.FILTER_LONDON_NY_CROSSOVER_MODE, DEFAULT_MODES.LONDON_NY_CROSSOVER, 'LONDON_NY_CROSSOVER'),
+    CROSSOVER_ANY_SESSION: readMode(source.FILTER_CROSSOVER_ANY_SESSION_MODE, DEFAULT_MODES.CROSSOVER_ANY_SESSION, 'CROSSOVER_ANY_SESSION'),
     FRIDAY: readMode(source.FILTER_FRIDAY_MODE, DEFAULT_MODES.FRIDAY, 'FRIDAY')
   };
 }
@@ -83,6 +89,7 @@ export function evaluateEntryFilters(
     COUNTER_TREND: input.trendAlignment === 'COUNTER_TREND',
     LONDON_NY_CROSSOVER: input.triggerReason === 'CROSSOVER'
       && (input.sessionName === 'LONDON' || input.sessionName === 'NEW_YORK'),
+    CROSSOVER_ANY_SESSION: input.triggerReason === 'CROSSOVER',
     FRIDAY: isFridayInCairo(input.entryTimestamp)
   };
   const filterFlags: EntryFilterName[] = [];

@@ -13,6 +13,7 @@ assert.equal(resolveVersionLabel({ exitModel: 'touch' }), 'baseline-touch');
 assert.equal(resolveVersionLabel({ exitModel: 'touch', strategyVersion: 'baseline' }), 'baseline-touch');
 assert.equal(resolveVersionLabel({ exitModel: 'touch', strategyVersion: 'baseline-sep9' }), 'baseline-touch');
 assert.equal(resolveVersionLabel({ exitModel: 'touch', strategyVersion: 'filters-1' }), 'filters-1');
+assert.equal(resolveVersionLabel({ exitModel: 'touch', strategyVersion: 'filters-2' }), 'filters-2');
 
 assert.equal(normalizedNet({ netPnLUSD: 20, lotSize: 0.02 }), 10);
 assert.equal(actualSample({
@@ -65,6 +66,18 @@ const markdown = renderReport([
   },
   {
     exitModel: 'touch',
+    strategyVersion: 'filters-2',
+    status: 'WIN',
+    exitReason: 'TAKE_PROFIT',
+    netPnLUSD: 6,
+    tradingFeeUSD: 1,
+    lotSize: 0.01,
+    entryTimestamp: new Date('2026-12-02T00:00:00Z'),
+    closedAt: new Date('2026-12-02T00:05:00Z'),
+    filterFlags: ['CROSSOVER_ANY_SESSION']
+  },
+  {
+    exitModel: 'touch',
     status: 'LOSS',
     exitReason: 'SOFT_STOP',
     netPnLUSD: -5,
@@ -76,6 +89,12 @@ const markdown = renderReport([
 ], []);
 assert.match(markdown, /baseline-touch/);
 assert.match(markdown, /filters-1/);
+assert.match(markdown, /filters-2/);
+assert.match(markdown, /Section A — baseline-touch vs filters-1 vs filters-2/);
+assert.match(markdown, /Section B — approximate same-period baseline reconstruction vs actual filters-2/);
+assert.match(markdown, /CROSSOVER_ANY_SESSION blocked/);
+assert.match(markdown, /\| filters-1 \| 1 \*\*LOW SAMPLE/);
+assert.match(markdown, /\| filters-2 \| 1 \*\*LOW SAMPLE/);
 assert.match(markdown, /Section C — per-filter outcomes/);
 assert.match(markdown, /FRIDAY shadow-kept/);
 assert.match(markdown, /Section B — approximate/);

@@ -9,6 +9,7 @@ interface IStrategyVersion extends Document {
     filterModes: {
       COUNTER_TREND: EntryFilterMode;
       LONDON_NY_CROSSOVER: EntryFilterMode;
+      CROSSOVER_ANY_SESSION: EntryFilterMode;
       FRIDAY: EntryFilterMode;
     };
     exitVariant: string;
@@ -25,6 +26,7 @@ const StrategyVersionSchema = new Schema<IStrategyVersion>({
     filterModes: {
       COUNTER_TREND: { type: String, enum: ['off', 'shadow', 'enforce'], required: true },
       LONDON_NY_CROSSOVER: { type: String, enum: ['off', 'shadow', 'enforce'], required: true },
+      CROSSOVER_ANY_SESSION: { type: String, enum: ['off', 'shadow', 'enforce'], required: true },
       FRIDAY: { type: String, enum: ['off', 'shadow', 'enforce'], required: true }
     },
     exitVariant: { type: String, required: true },

@@ -13,6 +13,20 @@ export interface StrategyVersionStamp {
   strategyConfigHash: string;
 }
 
+export interface StrategyVersionCreateInput {
+  version: string;
+  configHash: string;
+  startedAt: Date;
+  config: StrategyConfigSnapshot;
+  description: string;
+}
+
+export interface StrategyVersionRegistry {
+  findByConfigHash(configHash: string): Promise<{ version: string } | null>;
+  listVersions(): Promise<Array<{ version?: string }>>;
+  create(input: StrategyVersionCreateInput): Promise<{ version: string }>;
+}
+
 export function createStrategyConfigSnapshot(
   filterModes: EntryFilterModes,
   exitVariant: string,
@@ -22,6 +36,7 @@ export function createStrategyConfigSnapshot(
     filterModes: {
       COUNTER_TREND: filterModes.COUNTER_TREND,
       LONDON_NY_CROSSOVER: filterModes.LONDON_NY_CROSSOVER,
+      CROSSOVER_ANY_SESSION: filterModes.CROSSOVER_ANY_SESSION,
       FRIDAY: filterModes.FRIDAY
     },
     exitVariant,
@@ -40,20 +55,35 @@ function nextVersionNumber(versions: Array<{ version?: string }>): number {
   }, 0) + 1;
 }
 
+const mongooseStrategyVersionRegistry: StrategyVersionRegistry = {
+  async findByConfigHash(configHash) {
+    const existing = await StrategyVersion.findOne({ configHash }).select('version').lean();
+    return existing ? { version: existing.version } : null;
+  },
+  async listVersions() {
+    return StrategyVersion.find({}).select('version').lean();
+  },
+  async create(input) {
+    const created = await StrategyVersion.create(input);
+    return { version: created.version };
+  }
+};
+
 export async function registerStrategyVersion(
   config: StrategyConfigSnapshot,
-  description: string
+  description: string,
+  registry: StrategyVersionRegistry = mongooseStrategyVersionRegistry
 ): Promise<StrategyVersionStamp> {
   const configHash = hashStrategyConfig(config);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const existing = await StrategyVersion.findOne({ configHash }).select('version configHash').lean();
+    const existing = await registry.findByConfigHash(configHash);
     if (existing) return { strategyVersion: existing.version, strategyConfigHash: configHash };
 
-    const existingVersions = await StrategyVersion.find({}).select('version').lean();
+    const existingVersions = await registry.listVersions();
     const version = `filters-${nextVersionNumber(existingVersions)}`;
     try {
-      const created = await StrategyVersion.create({
+      const created = await registry.create({
         version,
         configHash,
         startedAt: new Date(),
@@ -63,7 +93,7 @@ export async function registerStrategyVersion(
       return { strategyVersion: created.version, strategyConfigHash: configHash };
     } catch (error) {
       if ((error as { code?: number }).code !== 11000) throw error;
-      const raced = await StrategyVersion.findOne({ configHash }).select('version').lean();
+      const raced = await registry.findByConfigHash(configHash);
       if (raced) return { strategyVersion: raced.version, strategyConfigHash: configHash };
     }
   }
